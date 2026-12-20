@@ -19,9 +19,13 @@ from homeassistant.helpers.update_coordinator import (
 
 from .const import (
     CONF_VERIFY_SSL,
-    DEFAULT_POLL_INTERVAL,
+    CONF_VOLUME_POLL_INTERVAL,
+    DEFAULT_VOLUME_POLL_INTERVAL,
     DOMAIN,
+    FAST_REFRESH_INTERVAL,
     FULL_REFRESH_INTERVAL,
+    MAX_VOLUME_POLL_INTERVAL,
+    MIN_VOLUME_POLL_INTERVAL,
     PLATFORMS,
 )
 from .soundbar import AsyncSoundbar, SoundbarApiError
@@ -42,20 +46,40 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         verify_ssl=entry.data.get(CONF_VERIFY_SSL, False),
     )
 
+    poll_interval = min(
+        max(
+            float(entry.options.get(CONF_VOLUME_POLL_INTERVAL, DEFAULT_VOLUME_POLL_INTERVAL)),
+            MIN_VOLUME_POLL_INTERVAL,
+        ),
+        MAX_VOLUME_POLL_INTERVAL,
+    )
     last_full = 0.0
+    last_fast = 0.0
 
     async def _async_update_data() -> dict[str, Any]:
-        nonlocal last_full
+        """Poll in three tiers so the cheap, important value is read most often.
+
+        - every poll_interval: volume only (1 request)
+        - every FAST_REFRESH_INTERVAL: power, volume and mute (3 requests)
+        - every FULL_REFRESH_INTERVAL: everything (7 requests)
+        """
+        nonlocal last_full, last_fast
         now = time.monotonic()
         previous = coordinator.data if coordinator.data else None
         try:
-            # Full status (7 requests) every FULL_REFRESH_INTERVAL seconds, otherwise
-            # only power/volume/mute (3 requests) merged into the previous data.
             if previous is None or now - last_full >= FULL_REFRESH_INTERVAL:
                 data = await soundbar.status()
-                last_full = now
+                last_full = last_fast = now
                 return data
-            return {**previous, **await soundbar.status_fast()}
+            if now - last_fast >= FAST_REFRESH_INTERVAL:
+                data = {**previous, **await soundbar.status_fast()}
+                last_fast = now
+                return data
+            try:
+                volume = await soundbar.volume()
+            except (KeyError, TypeError, ValueError):
+                return previous
+            return {**previous, "volume": volume}
         except SoundbarApiError as err:
             raise UpdateFailed(err) from err
 
@@ -64,7 +88,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER,
         name=f"soundbar_{entry.data[CONF_HOST]}",
         update_method=_async_update_data,
-        update_interval=timedelta(seconds=DEFAULT_POLL_INTERVAL),
+        update_interval=timedelta(seconds=poll_interval),
     )
 
     await coordinator.async_config_entry_first_refresh()
@@ -75,7 +99,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     }
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     return True
+
+
+async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Reload the entry when the options change, so the new interval takes effect."""
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

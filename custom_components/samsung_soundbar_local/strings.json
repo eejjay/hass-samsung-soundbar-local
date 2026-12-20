@@ -13,5 +13,16 @@
     "error": {
       "cannot_connect": "Cannot reach the soundbar's local API. Check its IP address, network connection, and IP control setting."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Soundbar polling",
+        "description": "How often the volume is read from the soundbar. A lower value reacts faster to the remote or the SmartThings app, but puts more load on the soundbar.",
+        "data": {
+          "volume_poll_interval": "Volume poll interval (seconds)"
+        }
+      }
+    }
   }
 }

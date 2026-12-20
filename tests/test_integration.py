@@ -43,14 +43,23 @@ async def timeout(seconds):
 async_timeout.timeout = timeout
 vol = module("voluptuous")
 vol.Schema = lambda schema: schema
-vol.Required = lambda key: key
+vol.Required = lambda key, default=None: key
 vol.Optional = lambda key, default=None: key
+vol.Coerce = lambda kind: kind
+vol.Range = lambda min=None, max=None: (min, max)
+vol.All = lambda *validators: validators
 
 package = module("test_soundbar_component")
 package.__path__ = [str(COMPONENT)]
 const = module("test_soundbar_component.const")
 const.DOMAIN = "soundbar_local"
 const.CONF_VERIFY_SSL = "verify_ssl"
+const.CONF_VOLUME_POLL_INTERVAL = "volume_poll_interval"
+const.DEFAULT_VOLUME_POLL_INTERVAL = 0.3
+const.MIN_VOLUME_POLL_INTERVAL = 0.2
+const.MAX_VOLUME_POLL_INTERVAL = 10
+const.FAST_REFRESH_INTERVAL = 1
+const.FULL_REFRESH_INTERVAL = 10
 soundbar_module = load("test_soundbar_component.soundbar", "soundbar.py")
 
 homeassistant = module("homeassistant")
@@ -95,6 +104,7 @@ class ConfigFlow:
 
 config_entries.ConfigFlow = ConfigFlow
 config_entries.ConfigEntry = type("ConfigEntry", (), {})
+config_entries.OptionsFlow = type("OptionsFlow", (), {})
 ha_const = module("homeassistant.const")
 ha_const.CONF_HOST = "host"
 ha_const.STATE_OFF = "off"
@@ -133,6 +143,21 @@ class SoundbarStatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status["volume"], 34)
         self.assertIsNone(status["input"])
         self.assertEqual(status["sound_mode"], "STANDARD")
+
+    async def test_status_fast_reads_only_power_volume_and_mute(self):
+        client = soundbar_module.AsyncSoundbar("192.0.2.1", object())
+        client._token = "token"
+        client.power_state = AsyncMock(return_value="powerOn")
+        client.volume = AsyncMock(return_value=12)
+        client.is_muted = AsyncMock(side_effect=soundbar_module.SoundbarApiError("unsupported"))
+        client.input = AsyncMock()
+        client.sound_mode = AsyncMock()
+
+        status = await client.status_fast()
+
+        self.assertEqual(status, {"power": "powerOn", "volume": 12, "mute": None})
+        client.input.assert_not_called()
+        client.sound_mode.assert_not_called()
 
     async def test_power_failure_remains_fatal(self):
         client = soundbar_module.AsyncSoundbar("192.0.2.1", object())
