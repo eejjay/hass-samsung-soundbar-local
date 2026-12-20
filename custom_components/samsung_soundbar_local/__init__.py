@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import timedelta
 from typing import Any
 
@@ -20,6 +21,7 @@ from .const import (
     CONF_VERIFY_SSL,
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
+    FULL_REFRESH_INTERVAL,
     PLATFORMS,
 )
 from .soundbar import AsyncSoundbar, SoundbarApiError
@@ -40,9 +42,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         verify_ssl=entry.data.get(CONF_VERIFY_SSL, False),
     )
 
+    last_full = 0.0
+
     async def _async_update_data() -> dict[str, Any]:
+        nonlocal last_full
+        now = time.monotonic()
+        previous = coordinator.data if coordinator.data else None
         try:
-            return await soundbar.status()
+            # Full status (7 requests) every FULL_REFRESH_INTERVAL seconds, otherwise
+            # only power/volume/mute (3 requests) merged into the previous data.
+            if previous is None or now - last_full >= FULL_REFRESH_INTERVAL:
+                data = await soundbar.status()
+                last_full = now
+                return data
+            return {**previous, **await soundbar.status_fast()}
         except SoundbarApiError as err:
             raise UpdateFailed(err) from err
 

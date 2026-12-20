@@ -185,6 +185,20 @@ class AsyncSoundbar:
     async def codec(self) -> Optional[str]:       return (await self._call("getCodec")).get("codec")
     async def identifier(self) -> Optional[str]:  return (await self._call("getIdentifier")).get("identifier")
 
+    async def status_fast(self) -> Dict[str, Any]:
+        """Return only the values that change often: power, volume and mute.
+
+        Three requests instead of seven, so it can be polled every second.
+        """
+        power = await self.power_state()
+        values = []
+        for getter in (self.volume, self.is_muted):
+            try:
+                values.append(await getter())
+            except (SoundbarApiError, KeyError, TypeError, ValueError):
+                values.append(None)
+        return {"power": power, "volume": values[0], "mute": values[1]}
+
     async def status(self) -> Dict[str, Any]:
         """Return a consolidated status dict."""
         power = await self.power_state()
